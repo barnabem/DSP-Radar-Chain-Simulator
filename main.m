@@ -3,8 +3,9 @@ clear; clc; format default;
 
 p = radarParams();
 X = echoMatrix(p); % NxM samples
-% alpha = 1; % coeff for weight of noise
-% X = X + alpha*randn(size(X)); % noise induced into system
+% rng(1);
+% SNRdB = -10; alpha = p.A*10^(-SNRdB/20);
+% X = X + alpha*(randn(size(X))+1j*randn(size(X)))/sqrt(2); % noise induced into system
 % rawMatrix(X, p);
 
 p.Href = matchedfilterRef(p);
@@ -35,10 +36,11 @@ function p = radarParams()
     p.R0 = 2e3; % range of target at t = 0 (m)
     p.v = 30; % velocity of target (radial, constant positive means approaching) (m/s)
     p.A = 1; % echo amplitude at baseband, for noise measurements SNR
-    p.M = 64; % number of pulses we process togetherr for velocity
-    p.wD = 0.5 - 0.5*cos(2*pi*(0:p.M-1)/p.M);
+    p.M = 128; % number of pulses we process togetherr for velocity
+    % p.wD = 0.5 - 0.5*cos(2*pi*(0:p.M-1)/p.M); % (Hann)
+    p.wD = ones(1,p.M); % rectangular
 
-    p.Tp = 5e-6; % Pulse width  (s), howlong transmitter on for each pulse
+    p.Tp = 10e-6; % Pulse width  (s), howlong transmitter on for each pulse
     p.PRF = 20e3; % pulses per second (1/PRI)
     p.PRI = 1/p.PRF; % pulse period (s)
     p.vmax = p.lambda*p.PRF/4; % max veel based on PRF and wavelength
@@ -69,6 +71,11 @@ function p = radarParams()
     p.dR = p.c/(2*p.B); % range resolution of our radar set from bandwidth (m)
     p.dv = p.lambda/(2*p.M*p.PRI); % vel res (same as fro range res) (m/s)
 end
+
+%% ADC Sampling
+% function X = echoADC(p)
+% 
+% end
 
 %% RX Simulated Samples
 % build our pulse and map for pulses in slow time (N) and fast time (M) dimensions
