@@ -1,12 +1,15 @@
-close all; clear; clc; format default;
+% close all; 
+clear; clc; format default;
 
 p = radarParams();
 X = echoMatrix(p); % NxM samples
-rawMatrix(X, p);
+% alpha = 1; % coeff for weight of noise
+% X = X + alpha*randn(size(X)); % noise induced into system
+% rawMatrix(X, p);
 
 p.Href = matchedfilterRef(p);
 Z = matchedFilter(X, p);
-rawMatrix(Z,p);
+% rawMatrix(Z,p);
 
 D = doppler(Z, p);
 
@@ -22,35 +25,49 @@ fprintf('dR = %.2f m | dv = %.2f m/s | Rmax = %.0f m | vmax = %.0f m/s | fD = %.
 function p = radarParams()
     p.c = 3*10^8; p.fc = 10e9;
     p.lambda = p.c/p.fc;
-    % p.B = 30e6;
     p.B = 30e6;
     p.fs = 60e6;
-    p.Tp = 5e-6; % Pulse width  (s), howlong transmitter on for each pulse
-    p.PRF = 20e3; % pulses per second (1/PRI)
-    p.PRI = 1/p.PRF; % pulse period (s)
-    p.M = 64; % number of pulses we process togetherr for velocity
-    p.wD = 0.5 - 0.5*cos(2*pi*(0:p.M-1)/p.M);
-    % we set this to be high enough to get fine resolustion but not computationally too difficult 
-
+    if p.B >= p.fs
+        warning('B (%.0f MHz) > fs (%.0f MHz): chirp will alias', p.B/1e6, p.fs/1e6);
+    end
+    
+    % Target
     p.R0 = 2e3; % range of target at t = 0 (m)
     p.v = 30; % velocity of target (radial, constant positive means approaching) (m/s)
     p.A = 1; % echo amplitude at baseband, for noise measurements SNR
+    p.M = 64; % number of pulses we process togetherr for velocity
+    p.wD = 0.5 - 0.5*cos(2*pi*(0:p.M-1)/p.M);
+
+    p.Tp = 5e-6; % Pulse width  (s), howlong transmitter on for each pulse
+    p.PRF = 20e3; % pulses per second (1/PRI)
+    p.PRI = 1/p.PRF; % pulse period (s)
+    p.vmax = p.lambda*p.PRF/4; % max veel based on PRF and wavelength
+    p.Rmax = p.c*p.PRI/2; % max range comes from PRI, past this range we get folding onto next Pulse(m)
+    PRFmin = 4*abs(p.v)/(p.lambda*(1 - 4/p.M));
+    PRFmax = 1/(2*p.R0/p.c + p.Tp);
+    if p.PRF <= PRFmin
+        warning('PRF (%.1f kHz) too low for %.0f m/s, need PRF > %.1f kHz', ...
+                p.PRF/1e3, p.v, PRFmin/1e3);
+    end
+    if p.PRF >= PRFmax
+        warning('PRF (%.1f kHz) too high for %.0f m, need PRF < %.1f kHz', ...
+                p.PRF/1e3, p.R0, PRFmax/1e3);
+    end
+    % PRF Checker Range for our radar
+    
+    if PRFmin < PRFmax
+        fprintf('Valid PRF for %.0f m at %.0f m/s: %.1f - %.1f kHz (current: %.1f kHz)\n', ...
+                p.R0, p.v, PRFmin/1e3, PRFmax/1e3, p.PRF/1e3);
+    else
+        fprintf('No valid PRF for %.0f m at %.0f m/s: need > %.1f kHz for velocity but < %.1f kHz for range\n', ...
+                p.R0, p.v, PRFmin/1e3, PRFmax/1e3);
+    end 
     
     p.N = round(p.PRI*p.fs); % number of samples per pulse interval (listening window: 3000)
     p.k = p.B/p.Tp; % chirp rate for LFM (1/s^2)
     p.fD = 2*p.v/p.lambda; % expected doppler shift from moving target (Hz), used to check results (using emag eqns)
     p.dR = p.c/(2*p.B); % range resolution of our radar set from bandwidth (m)
     p.dv = p.lambda/(2*p.M*p.PRI); % vel res (same as fro range res) (m/s)
-    
-    p.Rmax = p.c*p.PRI/2; % max range comes from PRI, past this range we get folding onto next Pulse(m)
-    % min range is from Tp, we cant listen while tx is on, so something too
-    % close will never be detected
-    p.vmax = p.lambda*p.PRF/4; % max veel based on PRF and wavelength
-    % past this aliasing occurs due to phase shift being too high(m/s)
-    
-    % Notice a trade off for Rmax and vmax for Rmax*vmax = c*lambda/8 = 1.125e6
-    % increasing PRF decreases range max but increases vmax and vice versa.
-    % chose values for PRI/PRF that can get a sweet spot
 end
 
 %% RX Simulated Samples
