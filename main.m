@@ -1,7 +1,7 @@
 % close all; 
 clear; clc; format default;
 
-white_noise = 0; spurious_content = 1;
+white_noise = 1; spurious_content = 1;
 
 p = radarParams();
 X = echoMatrix(p); % NxM samples
@@ -10,31 +10,36 @@ if spurious_content
 end
 if white_noise
     % rng(1);
-    SNRdB = 0; 
+    SNRdB = 45; 
     alpha = p.A*10^(-SNRdB/20);
     X = X + alpha*(randn(size(X))+1j*randn(size(X)))/sqrt(2); % noise induced into system
 end
+[p.spurF, c] = spurTable(p); p.spurdBFS = 20*log10(abs(c)/p.FS);
+spectrumADC(X, p);
+spurZoom(X, p, -10e6, 100e3);
 % rawMatrix(X, p);
 
 p.Href = matchedfilterRef(p);
-Z = matchedFilter(X, p);
+z = matchedFilter(X, p);
 % rawMatrix(Z,p);
 
-D = doppler(Z, p);
+D = doppler(z, p);
 
 [P, r, vel] = rdm(D,p);
 [~, i] = maxk(max(P, [], 1), 5);
+fprintf('First 5 Peaks in RDM\n')
 fprintf('%.1f m/s  %.1f dB\n', [vel(i); max(P(:, i), [], 1)]);
 rdmPlot(P,r,vel)
 
 
-fprintf('dR = %.2f m | dv = %.2f m/s | Rmax = %.0f m | vmax = %.0f m/s | fD = %.0f Hz\n', ...
+fprintf('\ndR = %.2f m | dv = %.2f m/s | Rmax = %.0f m | vmax = %.0f m/s | fD = %.0f Hz\n', ...
         p.dR, p.dv, p.Rmax, p.vmax, p.fD);
 
 %% Parameters
 % Initialize all parameters for simulation that we will need
 function p = radarParams()
-    p.c = 3*10^8; p.fc = 10e9;
+    p.c = 3*10^8; 
+    p.fc = 10e9;
     p.lambda = p.c/p.fc;
     p.B = 30e6;
     p.fs = 60e6;
@@ -46,11 +51,11 @@ function p = radarParams()
     p.R0 = 2e3; % range of target at t = 0 (m)
     p.v = 30; % velocity of target (radial, constant positive means approaching) (m/s)
     p.A = 1; % echo amplitude at baseband, for noise measurements SNR
-    p.M = 128; % number of pulses we process togetherr for velocity
+    p.M = 64; % number of pulses we process togetherr for velocity
     p.wD = 0.5 - 0.5*cos(2*pi*(0:p.M-1)/p.M); % (Hann)
     % p.wD = ones(1,p.M); % rectangular
 
-    p.Tp = 10e-6; % Pulse width  (s), howlong transmitter on for each pulse
+    p.Tp = 5e-6; % Pulse width  (s), howlong transmitter on for each pulse
     p.PRF = 20e3; % pulses per second (1/PRI)
     p.PRI = 1/p.PRF; % pulse period (s)
     p.vmax = p.lambda*p.PRF/4; % max veel based on PRF and wavelength
@@ -68,10 +73,10 @@ function p = radarParams()
     % PRF Checker Range for our radar
     
     if PRFmin < PRFmax
-        fprintf('Valid PRF for %.0f m at %.0f m/s: %.1f - %.1f kHz (current: %.1f kHz)\n', ...
+        fprintf('Valid PRF for %.0f m at %.0f m/s: %.1f - %.1f kHz (current: %.1f kHz)\n\n', ...
                 p.R0, p.v, PRFmin/1e3, PRFmax/1e3, p.PRF/1e3);
     else
-        fprintf('No valid PRF for %.0f m at %.0f m/s: need > %.1f kHz for velocity but < %.1f kHz for range\n', ...
+        fprintf('No valid PRF for %.0f m at %.0f m/s: need > %.1f kHz for velocity but < %.1f kHz for range\n\n', ...
                 p.R0, p.v, PRFmin/1e3, PRFmax/1e3);
     end 
     
@@ -82,10 +87,12 @@ function p = radarParams()
     p.dv = p.lambda/(2*p.M*p.PRI); % vel res (same as fro range res) (m/s)
 
     % SPurious content 
-    p.FS       = 2*p.A;
-    p.spurF    = p.fs*[0, 1/7, -1/11];
-    p.spurdBFS = [-55, -78, -82];
-    p.spurPh   = [0.3, 1.9, 4.2];
+    p.FS = 2*p.A; p.T = 25; 
+    p.fSp = 200e6; p.nSp = 21;
+    rs = RandStream('mt19937ar', 'Seed', 7);
+    p.a0 = p.FS*1e-3*randn(rs, 1, p.nSp);
+    p.ph = 2*pi*rand(rs, 1, p.nSp);
+    p.aT = 0.02;
 end
 
 %% ADC Sampling
@@ -93,10 +100,39 @@ end
 % Y[n,m] = X[n,m] + Σₖ aₖ · exp(j(2π fₖ t + φₖ)), aₖ = A · 10^(dBcₖ/20)
 % 
 function Y = echoADC(X, p)
+    [f, c] = spurTable(p);
     t = (0:numel(X)-1).'/p.fs;
-    a = p.FS*10.^(p.spurdBFS(:)/20);
-    spur = exp(1j*(2*pi*t*p.spurF + p.spurPh)) * a;
-    Y = X + reshape(sum(spur, 2), size(X));
+    Y = X + reshape(exp(2j*pi*t*f)*c.', size(X));
+end
+
+function [f, c] = spurTable(p)
+    m  = round(p.fc/p.fSp) + (-(p.nSp-1)/2:(p.nSp-1)/2);
+    d  = m*p.fSp - p.fc;
+    c  = p.a0.*(1 + p.aT*(p.T - 25)).*exp(1j*p.ph);
+    keep = abs(d) < 0.4*p.fs;
+    f = d(keep); c = c(keep);
+end
+
+function spectrumADC(Y, p)
+    K = numel(Y); w = hann(K);
+    S = fftshift(fft(Y(:).*w));
+    f = (-K/2:K/2-1)*p.fs/K/1e6;
+    figure; plot(f, 20*log10(abs(S)/(sum(w)*p.FS))); ylim([-140 0]); grid on
+    if ~isempty(p.spurF)
+        xline(p.spurF/1e6, 'r:');
+        xlabel('Frequency (MHz)'); ylabel('dBFS'); title('ADC output spectrum')
+    end
+    
+end
+
+function spurZoom(Y, p, f0, span)
+    K = numel(Y); w = hann(K);
+    f = (-K/2:K/2-1)*p.fs/K;
+    S = fftshift(fft(Y(:).*w));
+    i = abs(f - f0) <= span/2;
+    figure; plot(f(i)/1e3, 20*log10(abs(S(i))/(sum(w)*p.FS))); ylim([-140 -20]); grid on
+    xline((round(f0/p.PRF) + (-2:2))*p.PRF/1e3, 'k--');
+    xlabel('Frequency (kHz)'); ylabel('dBFS')
 end
 
 %% RX Simulated Samples
@@ -171,7 +207,7 @@ end
 
 function rdmPlot(P, r, vel)
     figure
-    imagesc(vel, r, P, [-80 0]); axis xy
+    imagesc(vel, r, P, [-100 0]); axis xy
     xlabel('Velocity (m/s)'); ylabel('Range (m)'); title('RDM (dB)')
     colorbar
 end
