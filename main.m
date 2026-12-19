@@ -1,11 +1,19 @@
 % close all; 
 clear; clc; format default;
 
+white_noise = 0; spurious_content = 1;
+
 p = radarParams();
 X = echoMatrix(p); % NxM samples
-% rng(1);
-% SNRdB = -10; alpha = p.A*10^(-SNRdB/20);
-% X = X + alpha*(randn(size(X))+1j*randn(size(X)))/sqrt(2); % noise induced into system
+if spurious_content
+    X = echoADC(X,p);
+end
+if white_noise
+    % rng(1);
+    SNRdB = 0; 
+    alpha = p.A*10^(-SNRdB/20);
+    X = X + alpha*(randn(size(X))+1j*randn(size(X)))/sqrt(2); % noise induced into system
+end
 % rawMatrix(X, p);
 
 p.Href = matchedfilterRef(p);
@@ -15,6 +23,8 @@ Z = matchedFilter(X, p);
 D = doppler(Z, p);
 
 [P, r, vel] = rdm(D,p);
+[~, i] = maxk(max(P, [], 1), 5);
+fprintf('%.1f m/s  %.1f dB\n', [vel(i); max(P(:, i), [], 1)]);
 rdmPlot(P,r,vel)
 
 
@@ -37,8 +47,8 @@ function p = radarParams()
     p.v = 30; % velocity of target (radial, constant positive means approaching) (m/s)
     p.A = 1; % echo amplitude at baseband, for noise measurements SNR
     p.M = 128; % number of pulses we process togetherr for velocity
-    % p.wD = 0.5 - 0.5*cos(2*pi*(0:p.M-1)/p.M); % (Hann)
-    p.wD = ones(1,p.M); % rectangular
+    p.wD = 0.5 - 0.5*cos(2*pi*(0:p.M-1)/p.M); % (Hann)
+    % p.wD = ones(1,p.M); % rectangular
 
     p.Tp = 10e-6; % Pulse width  (s), howlong transmitter on for each pulse
     p.PRF = 20e3; % pulses per second (1/PRI)
@@ -70,12 +80,24 @@ function p = radarParams()
     p.fD = 2*p.v/p.lambda; % expected doppler shift from moving target (Hz), used to check results (using emag eqns)
     p.dR = p.c/(2*p.B); % range resolution of our radar set from bandwidth (m)
     p.dv = p.lambda/(2*p.M*p.PRI); % vel res (same as fro range res) (m/s)
+
+    % SPurious content 
+    p.FS       = 2*p.A;
+    p.spurF    = p.fs*[0, 1/7, -1/11];
+    p.spurdBFS = [-55, -78, -82];
+    p.spurPh   = [0.3, 1.9, 4.2];
 end
 
 %% ADC Sampling
-% function X = echoADC(p)
+% Add artifacts (harmonic distortion, clock/LO feed-through, and DC offset)
+% Y[n,m] = X[n,m] + Σₖ aₖ · exp(j(2π fₖ t + φₖ)), aₖ = A · 10^(dBcₖ/20)
 % 
-% end
+function Y = echoADC(X, p)
+    t = (0:numel(X)-1).'/p.fs;
+    a = p.FS*10.^(p.spurdBFS(:)/20);
+    spur = exp(1j*(2*pi*t*p.spurF + p.spurPh)) * a;
+    Y = X + reshape(sum(spur, 2), size(X));
+end
 
 %% RX Simulated Samples
 % build our pulse and map for pulses in slow time (N) and fast time (M) dimensions
