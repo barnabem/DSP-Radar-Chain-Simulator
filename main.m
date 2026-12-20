@@ -7,21 +7,21 @@ p = radarParams();
 X = echoMatrix(p); % NxM samples
 if spurious_content
     X = echoADC(X,p);
+    X = X + txSpur(p);
 end
 if white_noise
-    % rng(1);
     SNRdB = 45; 
     alpha = p.A*10^(-SNRdB/20);
     X = X + alpha*(randn(size(X))+1j*randn(size(X)))/sqrt(2); % noise induced into system
 end
 [p.spurF, c] = spurTable(p); p.spurdBFS = 20*log10(abs(c)/p.FS);
 spectrumADC(X, p);
-spurZoom(X, p, -10e6, 100e3);
+% spurZoom(X, p, p.txSpurF, 200e3);
+% spurZoom(X, p, -10e6, 100e3);
 % rawMatrix(X, p);
 
 p.Href = matchedfilterRef(p);
 z = matchedFilter(X, p);
-% rawMatrix(Z,p);
 
 D = doppler(z, p);
 
@@ -48,7 +48,7 @@ function p = radarParams()
     end
     
     % Target
-    p.R0 = 2e3; % range of target at t = 0 (m)
+    p.R0 = 3e3; % range of target at t = 0 (m)
     p.v = 30; % velocity of target (radial, constant positive means approaching) (m/s)
     p.A = 1; % echo amplitude at baseband, for noise measurements SNR
     p.M = 64; % number of pulses we process togetherr for velocity
@@ -87,12 +87,16 @@ function p = radarParams()
     p.dv = p.lambda/(2*p.M*p.PRI); % vel res (same as fro range res) (m/s)
 
     % SPurious content 
-    p.FS = 2*p.A; p.T = 25; 
+    p.FS = 2*p.A; p.T = 80; 
     p.fSp = 200e6; p.nSp = 21;
+    p.spurdB0 = -65; 
+    p.spurdBmax = 10; % 0dB no temp dependence, 4-8dB rreliastic, 10dB or more bad operation
+    p.spurTc = 30; % 0-10 caps quickly, 20-50 moderate, 100 or more cap is irrelevant
     rs = RandStream('mt19937ar', 'Seed', 7);
-    p.a0 = p.FS*1e-3*randn(rs, 1, p.nSp);
     p.ph = 2*pi*rand(rs, 1, p.nSp);
-    p.aT = 0.02;
+    p.txSpurF = -10.0075e6; p.txSpurdBc = -65; p.txSpurPh = 0.7;
+    p.txPN = 0.1;
+
 end
 
 %% ADC Sampling
@@ -105,12 +109,26 @@ function Y = echoADC(X, p)
     Y = X + reshape(exp(2j*pi*t*f)*c.', size(X));
 end
 
+function [d, c] = spurComb(p)
+    m = round(p.fc/p.fSp) + (-(p.nSp-1)/2:(p.nSp-1)/2);
+    d = m*p.fSp - p.fc;
+    dB = p.spurdB0 + p.spurdBmax*(1 - exp(-max(p.T-25, 0)/p.spurTc));
+    c = p.FS*10^(dB/20)*exp(1j*p.ph);
+end
+
 function [f, c] = spurTable(p)
-    m  = round(p.fc/p.fSp) + (-(p.nSp-1)/2:(p.nSp-1)/2);
-    d  = m*p.fSp - p.fc;
-    c  = p.a0.*(1 + p.aT*(p.T - 25)).*exp(1j*p.ph);
+    [d, c] = spurComb(p);
     keep = abs(d) < 0.4*p.fs;
     f = d(keep); c = c(keep);
+end
+
+function S = txSpur(p)
+    t = (0:p.N-1).'/p.fs; tm = (0:p.M-1)*p.PRI;
+    tau = 2*(p.R0 - p.v*tm)/p.c; u = t - tau;
+    S = p.A*10^(p.txSpurdBc/20)*exp(1j*(2*pi*p.txSpurF*u + p.txSpurPh)) ...
+        .*(u >= 0 & u < p.Tp).*exp(-1j*2*pi*p.fc*tau);
+    S = S .* exp(1j*2*pi*p.txSpurF*tm);
+    S = S .* exp(1j*cumsum(p.txPN*randn(1,p.M)));
 end
 
 function spectrumADC(Y, p)
@@ -123,6 +141,14 @@ function spectrumADC(Y, p)
         xlabel('Frequency (MHz)'); ylabel('dBFS'); title('ADC output spectrum')
     end
     
+end
+
+function spurRaw(p)
+    [d, c] = spurComb(p);
+    figure; stem((d + p.fc)/1e9, 20*log10(abs(c)/p.FS), 'filled'); grid on; hold on
+    xregion((p.fc + [-1 1]*0.4*p.fs)/1e9, 'FaceColor', 'r', 'FaceAlpha', 0.3)
+    xline(p.fc/1e9, 'r--'); ylim([-120 -20])
+    xlabel('Frequency (GHz)'); ylabel('dBFS'); title('Spurs at ADC output, before decimation')
 end
 
 function spurZoom(Y, p, f0, span)
