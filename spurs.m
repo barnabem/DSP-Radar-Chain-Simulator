@@ -87,16 +87,21 @@ classdef spurs
 
 
         % Plotting %
-        function spectrumADC(Y, p)
+        function spectrumADC(Y, E, p)
             K = numel(Y); w = hann(K);
-            S = fftshift(fft(Y(:).*w));
             f = (-K/2:K/2-1)*p.fs/K/1e6;
-            figure; plot(f, 20*log10(abs(S)/(sum(w)*p.FS))); ylim([-140 0]); grid on
-            if ~isempty(p.spurF)
-                xline(p.spurF/1e6, 'r:');
-                xlabel('Frequency (MHz)'); ylabel('dBFS'); title('ADC output spectrum')
+            dB = @(x) 20*log10(abs(fftshift(fft(x(:).*w)))/(sum(w)*p.FS));
+            figure
+            plot(f, dB(Y), f, dB(E))
+            ylim([-140 0]); grid on
+            d = spurs.lines(p, spurs.rx, p.FS);
+            if ~isempty(d)
+                xline(d/1e6, 'k:');
             end
-            
+            xlabel('Frequency (MHz)'); 
+            ylabel('dBFS'); 
+            legend('ADC output', 'spurs only')
+            title(sprintf('f_c = %.1f GHz', p.fc/1e9))
         end
         
         function spurRaw(p)

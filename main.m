@@ -6,56 +6,56 @@ if ~isfolder(outDir)
 end
 
 white_noise = 1; spurious_content = 1;
-
 p = radarParams();
-fc_sweep = 8e9:1.5e9:17e9;
 
-for Fc = fc_sweep
-    p.fc = Fc;
-    p.lambda = p.c/p.fc;
-    p.vmax = p.lambda*p.PRF/4;
-    p.fD = 2*p.v/p.lambda;
-    p.dv = p.lambda / (2 * p.M * p.PRI);
-    X = radar.echoMatrix(p); % NxM samples
-    
-    if spurious_content
-        X = spurs.applyINL(X, p, spurs.tx.inl, p.A);   % TX DAC nonlinearity
-        X = X + spurs.txSpur(p);                       % TX DAC interleaving spurs
-        X = spurs.echoADC(X, p);                       % RX ADC interleaving spurs
-        X = spurs.applyINL(X, p, spurs.rx.inl, p.FS);  % RX ADC nonlinearity
-    end
-    
-    if white_noise
-        SNRdB = 45; 
-        alpha = p.A*10^(-SNRdB/20);
-        X = X + alpha*(randn(size(X))+1j*randn(size(X)))/sqrt(2); % noise induced into system
-    end
-    
-    p.Href = radar.matchedfilterRef(p);
-    z = radar.matchedFilter(X, p);
-    
-    D = radar.doppler(z, p);
-    
-    [P, r, vel] = radar.rdm(D,p);
-    radar.rdmPlot(P,r,vel,p)
-    fname = fullfile(outDir, sprintf('RDM_%.1fGHz.jpg', p.fc/1e9));
-    exportgraphics(gcf, fname, 'Resolution', 300);
+% Spurs with fc math
+fc_sweep = (8:1/100000:18)*1e9;
+step = spurs.fm / 2;
+dist = abs(fc_sweep - step * round(fc_sweep / step));
+bad  = dist < p.B / 2;
+worst = dist == 0;
+fc_sweep = fc_sweep(worst);
 
+X = radar.echoMatrix(p); % NxM samples
 
-    % [~, i] = maxk(max(P, [], 1), 3);
-    % fprintf('First 3 Peaks in RDM\n')
-    % fprintf('%.1f m/s  %.1f dB\n', [vel(i); max(P(:, i), [], 1)]);
-    
-    fprintf(['\nFc = %.2f GHz\n' ...
-            'dR = %.2f m | dv = %.2f m/s | Rmax = %.0f m | vmax = %.0f m/s | fD = %.0f Hz\n'], ...
-            p.fc/1e9, p.dR, p.dv, p.Rmax, p.vmax, p.fD);
+if spurious_content
+    X = spurs.applyINL(X, p, spurs.tx.inl, p.A);   % TX DAC nonlinearity
+    X = X + spurs.txSpur(p);                       % TX DAC interleaving spurs
+    X = spurs.echoADC(X, p);                       % RX ADC interleaving spurs
+    X = spurs.applyINL(X, p, spurs.rx.inl, p.FS);  % RX ADC nonlinearity
 end
+
+if white_noise
+    SNRdB = 45; 
+    alpha = p.A*10^(-SNRdB/20);
+    X = X + alpha*(randn(size(X))+1j*randn(size(X)))/sqrt(2); % noise induced into system
+end
+
+p.Href = radar.matchedfilterRef(p);
+z = radar.matchedFilter(X, p);
+
+D = radar.doppler(z, p);
+
+[P, r, vel] = radar.rdm(D,p);
+radar.rdmPlot(P,r,vel,p)
+% fname = fullfile(outDir, sprintf('RDM_%.1fGHz.jpg', p.fc/1e9));
+% fname = fullfile(outDir, sprintf('Spectrum_%.1fGHz.jpg', p.fc/1e9));
+% exportgraphics(gcf, fname, 'Resolution', 300);
+
+
+% [~, i] = maxk(max(P, [], 1), 3);
+% fprintf('First 3 Peaks in RDM\n')
+% fprintf('%.1f m/s  %.1f dB\n', [vel(i); max(P(:, i), [], 1)]);
+
+fprintf(['\nFc = %f GHz\n' ...
+        'dR = %.2f m | dv = %.2f m/s | Rmax = %.0f m | vmax = %.0f m/s | fD = %.0f Hz\n'], ...
+        p.fc/1e9, p.dR, p.dv, p.Rmax, p.vmax, p.fD);
 
 %% Parameters
 % Initialize all parameters for simulation that we will need
 function p = radarParams()
     p.c = 3*10^8; 
-    p.fc = 10e9;
+    p.fc = 13.1e9;
     p.lambda = p.c/p.fc;
     p.B = 40e6;
     p.fs = 200e6; p.baseband = 0.5;
