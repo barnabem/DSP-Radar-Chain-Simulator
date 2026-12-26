@@ -14,11 +14,6 @@ classdef spurs
     end
 
     methods (Static)
-        % ADC Sampling
-        % Add artifacts (harmonic distortion, clock/LO feed-through, and DC offset)
-        % Y[n,m] = X[n,m] + Σₖ aₖ · exp(j(2π fₖ t + φₖ)), aₖ = A · 10^(dBcₖ/20)
-        % 
-
         function s = makeMismatch(M, gStd, phiStd, offStd, inl, seed)
             rng(seed);
             s = struct('gain', gStd*randn(1, M), ...
@@ -28,11 +23,13 @@ classdef spurs
         end
 
         function [d, c, img] = lines(p, m, FS)
-            M = spurs.Mi; n = -(p.nSp-1)/2:(p.nSp-1)/2;
+            M = spurs.Mi; 
+            n = -(p.nSp-1)/2:(p.nSp-1)/2;
             A = fft((1 + m.gain).*exp(1j*m.phi*pi/180))/M;
             O = fft(m.off)/M;
             k = round(p.fc/spurs.fm) + n; q = round(2*p.fc/spurs.fm) + n;
-            ci = conj(A(mod(-q,M)+1)); ci(mod(q,M) == 0) = 0;
+            ci = conj(A(mod(-q,M)+1)); 
+            ci(mod(q,M) == 0) = 0;
             d = [k*spurs.fm - p.fc, q*spurs.fm - 2*p.fc];
             c = FS*[2*O(mod(k,M)+1), ci];
             img = [false(size(k)), true(size(q))];
@@ -81,7 +78,6 @@ classdef spurs
                 end
                 S = S + c(i)*b.*g.*exp(1j*2*pi*d(i)*(u + tm));
             end
-            % S = S.*exp(1j*cumsum(p.txPN*randn(1,p.M)));
         end
 
 
