@@ -1,45 +1,51 @@
 close all; clear; clc; format default;
+white_noise = 1; spurious_content = 1;
+SNRdB = 45;
+
 outDir = fullfile(pwd, 'figures');
 if ~isfolder(outDir)
     mkdir(outDir);
 end
 
-white_noise = 1; spurious_content = 1;
 p = radarParams();
+p.A = p.FS;
+p.Href = radar.matchedfilterRef(p);
 
 % Spurs with fc math
-fc_sweep = (8:1/100000:18)*1e9;
-step = spurs.fm / 2;
+fc_sweep = (8:1/100000:18)*1e9; step = spurs.fm / 2;
 dist = abs(fc_sweep - step * round(fc_sweep / step));
-bad  = dist < p.B / 2;
-worst = dist == 0;
+bad  = dist < p.B / 2; worst = dist == 0;
 fc_sweep = fc_sweep(worst);
 
-p.Href = radar.matchedfilterRef(p);
-R0 = p.R0; T = 0.1; K = 100; a = 5;
+R_targets = [3000 2000 300]; 
+v_targets = [-100 -60 0]; 
+rcs_targs = [0.16 6 100];
+tgt = targets.point([R_targets; zeros([2 length(R_targets)])], [v_targets; zeros([2 length(v_targets)])], rcs_targs);
+targets.check(tgt, p)
+
+T = 0.1; K = 100;
+acc = [10 2 0; 0 0 0; 0 0 0];     % m/s^2, one column per target
 
 for k = 1:K
-    if p.v < 140
-        p.v = p.v + a*T;
+    [R, vr] = targets.radial(tgt);
+    X = channel.echo(tgt, p, spurious_content);
+    if white_noise
+        X = channel.noise(X, p);
     end
-    p.R0 = R0 - p.v*(k-1)*T;
-    X = radar.echoMatrix(p);
     if spurious_content
-        X = spurs.applyINL(X, p, spurs.tx.inl, p.A);
-        X = X + spurs.txSpur(p);
         X = spurs.echoADC(X, p);
         X = spurs.applyINL(X, p, spurs.rx.inl, p.FS);
     end
-    if white_noise
-        X = X + p.A*10^(-45/20)*(randn(size(X)) + 1j*randn(size(X)))/sqrt(2);
-    end
     [P, r, vel] = radar.rdm(radar.doppler(radar.matchedFilter(X, p), p), p);
-
+ 
     if k == 1
-        figure; h = imagesc(vel, r, P, [-100 0]); axis xy; colorbar
-        xlabel('Velocity (m/s)'); ylabel('Range (m)'); % ylim([2500 3200])
+        figure; h = imagesc(vel, r, P, [-130 -50]); axis xy; colorbar
+        xlabel('Velocity (m/s)'); ylabel('Range (m)');
     else
         h.CData = P;
     end
-    title(sprintf('t = %.1f s, R = %.0f m, v = %f m/s', (k-1)*T, p.R0, p.v)); drawnow
+    title(sprintf('t = %.1f s | R = %s m | v = %s m/s', (k-1)*T, mat2str(round(R)), mat2str(round(vr, 1))))
+    drawnow
+ 
+    tgt = targets.move(tgt, T, acc.*(vr < 140));
 end

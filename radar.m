@@ -54,7 +54,7 @@ classdef radar
         
         function rdmPlot(P, r, vel, p)
             figure
-            imagesc(vel, r, P, [-100 0]); axis xy
+            imagesc(vel, r, P, [-130 -50]); axis xy
             xlabel('Velocity (m/s)'); ylabel('Range (m)');
             title(sprintf('RDM (dB) — f_c = %.1f GHz', p.fc/1e9));
             colorbar
